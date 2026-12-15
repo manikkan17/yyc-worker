@@ -1,1 +1,47 @@
+# YesYes Creations - free cloud render worker (GitHub Actions).
+# Put this file in your GitHub repo as .github/workflows/yyc-render.yml
+# and add the repo secret YYC_WORKER_TOKEN (Settings > Secrets and variables > Actions).
+# The website starts it when you click "Send to render worker".
+name: YYC render
 
+on:
+  workflow_dispatch:
+  # Optional backup: also check for queued episodes every 2 hours (remove the # to turn on)
+  # schedule:
+  #   - cron: '17 */2 * * *'
+
+concurrency:
+  group: yyc-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      YYC_SITE_URL: https://yyc.adnys.com
+      YYC_WORKER_TOKEN: ${{ secrets.YYC_WORKER_TOKEN }}
+    steps:
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, mbstring, gd, zip
+          tools: none
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install edge-tts and ffmpeg
+        run: |
+          pip install --quiet edge-tts
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          edge-tts --version || true
+          ffmpeg -version | head -1
+      - name: Get the worker from the website
+        run: |
+          test -n "$YYC_WORKER_TOKEN" || { echo "Add the repo secret YYC_WORKER_TOKEN first"; exit 1; }
+          curl -fsS --retry 3 -H "X-Worker-Token: $YYC_WORKER_TOKEN" \
+            "$YYC_SITE_URL/api/worker.php?op=bundle" -o yyc.zip
+          unzip -q yyc.zip -d yyc
+      - name: Render every queued episode
+        run: php yyc/worker/worker.php --until-empty
